@@ -208,6 +208,7 @@ Licensed under the [MIT License](https://github.com/AlixANNERAUD/getargs-derive/
 ---
 
 Developed by [Alix ANNERAUD](https://alix.anneraud.fr).
+The [project page](https://alix.anneraud.fr/projects/getargs-derive) explains the design choices.
 
 [guide-attributes]: docs/attributes.md
 [guide-actions]: docs/actions.md
