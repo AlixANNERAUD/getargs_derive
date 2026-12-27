@@ -21,6 +21,7 @@ pub(crate) fn expand(input: &DeriveInput, variants: &[Variant]) -> TokenStream {
     });
 
     quote! {
+        #[automatically_derived]
         impl getargs_derive::ValueEnum for #name {
             const VARIANTS: &'static [Self] = &[#(Self::#idents),*];
 
@@ -42,6 +43,7 @@ pub(crate) fn expand(input: &DeriveInput, variants: &[Variant]) -> TokenStream {
             }
         }
 
+        #[automatically_derived]
         impl core::str::FromStr for #name {
             type Err = getargs_derive::ParseValueEnumError;
 

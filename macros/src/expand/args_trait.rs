@@ -320,6 +320,7 @@ pub(super) fn args_impl(input: &DeriveInput, model: &Model) -> TokenStream {
     };
 
     quote! {
+        #[automatically_derived]
         impl #impl_generics getargs_derive::__private::Args<#lifetime> for #name #ty_generics #where_clause {
             type State = (#(#state_types,)*);
 

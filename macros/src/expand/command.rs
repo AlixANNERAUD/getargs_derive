@@ -161,6 +161,7 @@ pub(super) fn command_impl(input: &DeriveInput, model: &Model) -> TokenStream {
         });
     }
     quote! {
+        #[automatically_derived]
         impl #impl_generics getargs_derive::Command for #name #ty_generics #where_clause {
             const COMMAND: getargs_derive::CommandInfo = getargs_derive::CommandInfo::new(#command_name)
                 #(#calls)*
