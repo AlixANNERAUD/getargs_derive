@@ -56,7 +56,7 @@ option or a flag also accepted after the subcommands; see [Subcommands][guide-su
 | ------------------------- | ---------- | ------------ | --------------------------------------------------------------------------- |
 | `&str`                    | ✓          | ✓            | Borrows the argument string directly, with no allocation.                   |
 | `&[u8]`                   | ✓          | ✓            | Borrows the raw bytes of the argument, which need not be valid UTF-8. See [Non-UTF-8 Arguments][guide-non-utf8]. |
-| `&OsStr`, `&Path`, `OsString`, `PathBuf` | ✓ | ✓          | With the `std` feature, converted without a UTF-8 check on Unix. `OsString` and `PathBuf` use `FromStr` without it. |
+| `&OsStr`, `&Path`, `OsString`, `PathBuf` | ✓ | ✓          | With the `std` feature, converted without a UTF-8 check on Unix. `OsString` and `PathBuf` use `FromStr` without it. As in Clap, `&Path` and `PathBuf` refuse an empty value with `Error::MissingOptionValue`, unless the field has a `value_parser` function. |
 | `bool`                    | ✗          | ✓            | Flag, set to `true` by its presence (`false` with `action = SetFalse`), or an option taking `true` or `false` with `action = Set`. |
 | Integer with `action = Count` | ✗      | ✓            | Flag counting its occurrences.                                              |
 | `NonZeroU*` / `NonZeroI*` | ✓          | ✓            | Parsed via `.parse()`. Required unless a default is given.                  |

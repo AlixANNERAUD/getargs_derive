@@ -79,6 +79,16 @@ pub(super) fn value_kind(ty: &Type) -> ValueKind {
     }
 }
 
+/// Whether the type is `PathBuf` or `&Path`.
+pub(crate) fn is_path_type(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(reference) => {
+            last_ident(&reference.elem).is_some_and(|ident| ident == "Path")
+        }
+        _ => last_ident(ty).is_some_and(|ident| ident == "PathBuf"),
+    }
+}
+
 const COUNT_TYPES: &[&str] = &[
     "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
 ];
