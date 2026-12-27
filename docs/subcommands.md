@@ -154,6 +154,8 @@ above, `vcs ci -m "..." --quiet` sets `cli.quiet`. The subcommands do not get a 
 An argument given after the subcommand is first offered to the subcommand, then to the global arguments of the closest parent, then to
 those of the parents above it. A global argument whose short or long name is also used by a subcommand, nested ones included, is rejected
 at compile time, so this order never matters. Global arguments of a flattened struct are global too.
+A global option given both before and after the subcommand takes the later value, as in Clap. Unlike in Clap, a global option given twice after the subcommand
+takes the later value too, instead of being reported as `Error::RepeatedArgument`.
 
 Global arguments are listed in the `Options` section of the help of every subcommand, after the subcommand's own arguments, are marked
 `global` in the [command metadata][guide-completions] and are completed after the subcommands.

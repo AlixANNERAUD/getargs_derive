@@ -5,12 +5,13 @@ the three flag actions below, and `Set`, which turns a `bool` field into an opti
 
 | Action     | Field type                            | Absent         | Each occurrence                       |
 | ---------- | ------------------------------------- | -------------- | ------------------------------------- |
-| `SetTrue`  | `bool`                                | `false`        | sets `true` (the default for `bool`)  |
-| `SetFalse` | `bool`                                | `true`         | sets `false`                          |
+| `SetTrue`  | `bool`                                | `false`        | sets `true` (the default for `bool`), at most once |
+| `SetFalse` | `bool`                                | `true`         | sets `false`, at most once            |
 | `Count`    | integer (`u8`, `u32`, `i64`, `usize`, ...) | `0`       | adds one, saturating at the type's maximum |
 
 `Count` counts every occurrence, including repeated short flags grouped in one argument (`-vvv`) and mixed short and long forms (`-vv --verbose`).
 A default (`default_value_t = ...`) replaces the value used when the flag is absent; as in Clap, it is not a starting point for counting.
+As in Clap, the other flags are given at most once: a second occurrence is reported as `Error::RepeatedArgument`.
 Flags never take a value, so `--verbose=2` is rejected as an unknown option.
 
 ```rust

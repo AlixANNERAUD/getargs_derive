@@ -61,6 +61,16 @@ pub enum Error<'a> {
     /// The string is the option name, e.g. `"--output <OUTPUT>"`.
     MissingOptionValue(&'static str),
 
+    /// An option or a flag that holds a single value was given more than once, e.g.
+    /// `--output a --output b`.
+    ///
+    /// It is not returned for a collection field or a `Count` flag, which use every occurrence,
+    /// nor for an environment variable, which is only read when the argument is absent. A `global`
+    /// argument given again after a subcommand takes the later value instead.
+    ///
+    /// The string is the argument name, e.g. `"--output <OUTPUT>"`.
+    RepeatedArgument(&'static str),
+
     /// Two arguments that cannot be used together were both given, because of `conflicts_with`
     /// or because they belong to the same group.
     ArgumentConflict {
@@ -282,6 +292,9 @@ impl core::fmt::Display for Error<'_> {
                     f,
                     "unexpected value for '{option}': it does not take a value"
                 )
+            }
+            Error::RepeatedArgument(name) => {
+                write!(f, "the argument '{name}' cannot be used multiple times")
             }
             Error::ArgumentConflict { name, other } => {
                 write!(f, "the argument '{name}' cannot be used with '{other}'")

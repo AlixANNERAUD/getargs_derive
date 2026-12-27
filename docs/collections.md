@@ -68,6 +68,9 @@ Elements cannot be collections, arrays or `Option<T>`.
 
 A named option of a collection type takes one value per occurrence, in every form accepted for single values (`-I a`, `-Ia`, `--include a`, `--include=a`),
 and the occurrences may be interleaved with other arguments. The field is empty when the option is absent.
+As in Clap, an option that is not a collection is given at most once: a second occurrence is reported as `Error::RepeatedArgument`, instead of
+silently replacing the first value. This also applies to `SetTrue` and `SetFalse` flags. To let the last value win, use a collection and read its last element.
+To accept a repeated flag, use an integer field with `action = Count`.
 There is no `action = Append`: the collection type implies it, and Clap's `num_args` on options (several values per occurrence, as in `--include a b`) is not supported.
 
 ## Value Delimiter
