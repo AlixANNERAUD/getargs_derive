@@ -58,7 +58,11 @@ pub enum Error<'a> {
     /// An option taking a value was given without one, e.g. `--output` at the end of the
     /// command line.
     ///
-    /// The string is the option name, e.g. `"--output <OUTPUT>"`.
+    /// This is also returned for an empty value of a `PathBuf` or `&Path` field, from an option, a
+    /// positional argument, an environment variable or a `default_value`. A field with a
+    /// `value_parser` function is not checked: the function receives the empty value.
+    ///
+    /// The string is the argument name, e.g. `"--output <OUTPUT>"`.
     MissingOptionValue(&'static str),
 
     /// An option or a flag that holds a single value was given more than once, e.g.

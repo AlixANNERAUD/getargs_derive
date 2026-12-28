@@ -1,5 +1,5 @@
 use crate::help::expr_text;
-use crate::model::types::ValueKind;
+use crate::model::types::{ValueKind, is_path_type};
 use crate::model::{FieldModel, ValueParser};
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -89,7 +89,36 @@ fn raw_conversion(
     })
 }
 
+/// Refuses an empty path, as Clap does. It comes from an unset variable of a script more often
+/// than from a choice, and names no file. A `value_parser` function decides for itself.
+fn empty_path_check(field: &FieldModel, value: &TokenStream, error_name: &str) -> TokenStream {
+    if field.value_parser.is_some() || !is_path_type(&field.value_ty) {
+        return quote! {};
+    }
+    quote! {
+        if getargs_derive::__private::bytes(#value).is_empty() {
+            return core::result::Result::Err(
+                getargs_derive::Error::MissingOptionValue(#error_name),
+            );
+        }
+    }
+}
+
 pub(super) fn convert(field: &FieldModel, value: TokenStream, error_name: &str) -> TokenStream {
+    let check = empty_path_check(field, &value, error_name);
+    let converted = convert_value(field, value, error_name);
+    if check.is_empty() {
+        return converted;
+    }
+    quote! {
+        {
+            #check
+            #converted
+        }
+    }
+}
+
+fn convert_value(field: &FieldModel, value: TokenStream, error_name: &str) -> TokenStream {
     let text = quote! { getargs_derive::__private::text(#value, #error_name)? };
     let Some(raw) = raw_conversion(field, &value, error_name) else {
         let converted = convert_text(field, quote! { __text }, error_name);
