@@ -126,6 +126,35 @@ impl FieldTokens {
         self.option_match_arms.push(arm);
     }
 
+    /// Adds the arm of an argument holding a single value, which runs `store` and refuses a
+    /// second occurrence.
+    ///
+    /// The arm used after a subcommand does not refuse it: the slot cannot tell an occurrence
+    /// before the subcommand, which the later one replaces as in Clap, from one after it.
+    fn push_single_arm(&mut self, field: &FieldModel, slot: &TokenStream, store: &TokenStream) {
+        let pattern = option_pattern(field);
+        let error_name = field.error_name();
+        if field.parsing.global {
+            self.global_arms.push(quote! {
+                #pattern => {
+                    #store
+                    return core::result::Result::Ok(true);
+                }
+            });
+        }
+        self.option_match_arms.push(quote! {
+            #pattern => {
+                if #slot.is_some() {
+                    return core::result::Result::Err(
+                        getargs_derive::Error::RepeatedArgument(#error_name),
+                    );
+                }
+                #store
+                return core::result::Result::Ok(true);
+            }
+        });
+    }
+
     pub(super) fn push_skip(&mut self, skip: &SkipModel) {
         let ident = &skip.ident;
         let span = skip.span;
@@ -188,44 +217,42 @@ impl FieldTokens {
             .push(quote! { core::option::Option::None });
 
         match field.kind {
-            FieldKind::Flag(action) => {
+            FieldKind::Flag(FlagAction::Count) => {
                 let pattern = option_pattern(field);
-                let update = match action {
-                    FlagAction::SetTrue => quote! { true },
-                    FlagAction::SetFalse => quote! { false },
-                    FlagAction::Count => quote! {
-                        match #slot {
-                            core::option::Option::Some(count) => count.saturating_add(1),
-                            core::option::Option::None => 1,
-                        }
-                    },
-                };
                 self.push_option_arm(
                     field,
                     quote! {
                         #pattern => {
-                            #slot = core::option::Option::Some(#update);
+                            #slot = core::option::Option::Some(match #slot {
+                                core::option::Option::Some(count) => count.saturating_add(1),
+                                core::option::Option::None => 1,
+                            });
                             return core::result::Result::Ok(true);
                         }
                     },
                 );
             }
+            FieldKind::Flag(action) => {
+                let update = matches!(action, FlagAction::SetTrue);
+                self.push_single_arm(
+                    field,
+                    &slot,
+                    &quote! { #slot = core::option::Option::Some(#update); },
+                );
+            }
             FieldKind::Option => {
-                let pattern = option_pattern(field);
                 let error_name = field.error_name();
                 let parsed = convert(field, quote! { value }, &error_name);
                 let value = parsing::option_value(
                     field,
                     quote! { getargs_derive::Error::MissingOptionValue(#error_name) },
                 );
-                self.push_option_arm(
+                self.push_single_arm(
                     field,
-                    quote! {
-                        #pattern => {
-                            let value = #value;
-                            #slot = core::option::Option::Some(#parsed);
-                            return core::result::Result::Ok(true);
-                        }
+                    &slot,
+                    &quote! {
+                        let value = #value;
+                        #slot = core::option::Option::Some(#parsed);
                     },
                 );
             }
