@@ -46,7 +46,7 @@ With the `std` feature of this crate, `parse` and `from_args` read the process e
 
 ```toml
 [dependencies]
-getargs-derive = { version = "0.1", features = ["std"] }
+getargs-derive = { version = "0.2", features = ["std"] }
 ```
 
 ```rust

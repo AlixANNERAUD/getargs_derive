@@ -33,7 +33,7 @@ or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-getargs-derive = "0.1"
+getargs-derive = "0.2"
 getargs = "0.5"
 ```
 
