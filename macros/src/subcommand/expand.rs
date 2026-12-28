@@ -261,6 +261,7 @@ pub(crate) fn expand(input: &DeriveInput, variants: &[Variant]) -> TokenStream {
     quote! {
         #(#items)*
 
+        #[automatically_derived]
         impl #impl_generics getargs_derive::__private::Subcommand<#lifetime> for #name #ty_generics #where_clause {
             type State = (#(core::option::Option<#args::State>,)*);
             type Env = #env;
