@@ -231,11 +231,13 @@ pub(crate) fn expand(input: &DeriveInput, variants: &[Variant]) -> TokenStream {
         });
         quote! {
             #primary #(| #aliases)* => {
-                let __context = __context.command(getargs_derive::__private::node(
-                    <Self as getargs_derive::__private::Subcommand<#lifetime>>::COMMANDS,
-                    __context.node,
-                    #index,
-                ));
+                let __context = __context.command(__context.node + const {
+                    getargs_derive::__private::node(
+                        <Self as getargs_derive::__private::Subcommand<'static>>::COMMANDS,
+                        0,
+                        #index,
+                    )
+                });
                 let __state = getargs_derive::__private::command::<#ty, __A, __I>(
                     __options,
                     __context,
