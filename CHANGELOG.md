@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/AlixANNERAUD/getargs_derive/compare/v0.2.0...v0.2.1) - 2026-12-30
+
+### Fixed
+
+- accept a global option with several values after a subcommand ([#68](https://github.com/AlixANNERAUD/getargs_derive/pull/68))
+
+### Performance
+
+- *(macros)* keep the command metadata out of the binary ([#65](https://github.com/AlixANNERAUD/getargs_derive/pull/65))
+- parse every command with one shared parser ([#67](https://github.com/AlixANNERAUD/getargs_derive/pull/67))
+
 ### Changed
 
 - a negative number goes to the first positional argument that accepts it, in field order. Before, a positional argument of a struct took it before a collection of a flattened struct that precedes it. With `last` on that argument, the parser refused the command line.
