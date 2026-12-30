@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- a negative number goes to the first positional argument that accepts it, in field order. Before, a positional argument of a struct took it before a collection of a flattened struct that precedes it. With `last` on that argument, the parser refused the command line.
+
 ## [0.2.0](https://github.com/AlixANNERAUD/getargs_derive/compare/v0.1.2...v0.2.0) - 2026-12-28
 
 ### Added

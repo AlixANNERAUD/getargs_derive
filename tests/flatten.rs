@@ -594,7 +594,7 @@ mod layout {
 }
 
 mod parsing {
-    use getargs_derive::{Error, GetArgs};
+    use getargs_derive::{Error, GetArgs, Values};
 
     #[derive(Debug, GetArgs)]
     pub struct Shift<'a> {
@@ -638,5 +638,82 @@ mod parsing {
     fn parent_allow_negative_numbers_applies_to_flattened_structs() {
         let cli = Negative::from_args(["-o", "-3"].into_iter()).unwrap();
         assert_eq!(cli.shift.offset, Some(-3));
+    }
+
+    #[derive(Debug, GetArgs)]
+    pub struct One {
+        #[arg(short = '1')]
+        pub one: bool,
+    }
+
+    #[derive(Debug, GetArgs)]
+    pub struct OptionFirst<'a> {
+        #[arg(short = '1')]
+        pub one: bool,
+        #[command(flatten)]
+        pub shift: Shift<'a>,
+    }
+
+    #[derive(Debug, GetArgs)]
+    pub struct NumberFirst {
+        #[arg(allow_negative_numbers)]
+        pub value: Option<i32>,
+        #[command(flatten)]
+        pub one: One,
+    }
+
+    #[test]
+    fn option_of_the_parent_precedes_a_number_of_a_flattened_struct() {
+        let cli = OptionFirst::from_args(["-1"].into_iter()).unwrap();
+        assert!(cli.one);
+        assert_eq!(cli.shift.start, None);
+
+        let cli = OptionFirst::from_args(["-2"].into_iter()).unwrap();
+        assert!(!cli.one);
+        assert_eq!(cli.shift.start, Some(-2));
+    }
+
+    #[test]
+    fn number_of_the_parent_precedes_an_option_of_a_flattened_struct() {
+        let cli = NumberFirst::from_args(["-1"].into_iter()).unwrap();
+        assert_eq!(cli.value, Some(-1));
+        assert!(!cli.one.one);
+    }
+
+    #[derive(Debug, GetArgs)]
+    pub struct Numbers {
+        #[arg(allow_negative_numbers)]
+        pub values: Values<i32, 4>,
+    }
+
+    #[derive(Debug, GetArgs)]
+    pub struct NumbersThenOwn {
+        #[command(flatten)]
+        pub numbers: Numbers,
+        #[arg(allow_negative_numbers)]
+        pub own: Option<i32>,
+    }
+
+    #[derive(Debug, GetArgs)]
+    #[command(allow_negative_numbers)]
+    pub struct NumbersThenLast {
+        #[command(flatten)]
+        pub numbers: Numbers,
+        #[arg(last)]
+        pub own: Values<i32, 4>,
+    }
+
+    #[test]
+    fn negative_number_fills_a_flattened_collection_before_a_later_argument() {
+        let cli = NumbersThenOwn::from_args(["-32"].into_iter()).unwrap();
+        assert_eq!(cli.numbers.values, [-32]);
+        assert_eq!(cli.own, None);
+    }
+
+    #[test]
+    fn negative_number_fills_a_flattened_collection_before_a_later_last_argument() {
+        let cli = NumbersThenLast::from_args(["-32"].into_iter()).unwrap();
+        assert_eq!(cli.numbers.values, [-32]);
+        assert!(cli.own.is_empty());
     }
 }

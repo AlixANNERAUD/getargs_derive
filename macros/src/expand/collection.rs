@@ -1,7 +1,6 @@
 use super::field::FieldTokens;
-use super::parsing::{allows_negative_numbers, option_value};
 use super::validation::convert;
-use crate::model::{CollectionModel, FieldKind, FieldModel};
+use crate::model::{CollectionModel, FieldModel};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::{Index, spanned::Spanned};
@@ -80,68 +79,12 @@ impl FieldTokens {
         self.initializers
             .push(quote! { core::option::Option::None });
 
-        match field.kind {
-            FieldKind::Positional => {
-                let earlier = super::field::all(&self.filled);
-                let store = push.split(&slot, quote! { value }, &error_name);
-                let allow_negative_numbers = allows_negative_numbers(field);
-                let (accepts, negative) = if field.parsing.last {
-                    (
-                        quote! { __options.opts_ended() },
-                        quote! { return Err(getargs_derive::Error::UnexpectedArgument(value)); },
-                    )
-                } else {
-                    (
-                        quote! { !(__last && __options.opts_ended()) },
-                        quote! {
-                            #store
-                            return core::result::Result::Ok(true);
-                        },
-                    )
-                };
-                self.prologue.push(quote! {
-                    if let getargs_derive::__private::Arg::Short(short) = __argument {
-                        if #allow_negative_numbers && !__context.blocked && #earlier {
-                            if let core::option::Option::Some(value) =
-                                getargs_derive::__negative_number(__context.raw, short)
-                            {
-                                let _ = __options.value_opt();
-                                #negative
-                            }
-                        }
-                    }
-                });
-                self.steps.push(quote! {
-                    if let getargs_derive::__private::Arg::Positional(value) = __argument {
-                        if #accepts {
-                            #store
-                            return core::result::Result::Ok(true);
-                        }
-                    }
-                });
-                let min = collection.min;
-                self.filled.push(if min == 0 {
-                    quote! { true }
-                } else {
-                    quote! { getargs_derive::__values_len(&#slot) >= #min }
-                });
-            }
-            FieldKind::Option | FieldKind::Flag(_) => {
-                let pattern = super::field::option_pattern(field);
-                let value = option_value(
-                    field,
-                    quote! { getargs_derive::Error::MissingOptionValue(#error_name) },
-                );
-                let store = push.split(&slot, quote! { value }, &error_name);
-                self.option_match_arms.push(quote! {
-                    #pattern => {
-                        let value = #value;
-                        #store
-                        return core::result::Result::Ok(true);
-                    }
-                });
-            }
-        }
+        let store = push.split(&slot, quote! { value }, &error_name);
+        self.stores.push(quote! {
+            let value = __value;
+            #store
+            return core::result::Result::Ok(getargs_derive::__values_len(&#slot));
+        });
 
         let target = quote! { #value_ident };
         let mut fallbacks = Vec::new();

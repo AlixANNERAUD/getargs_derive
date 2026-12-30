@@ -154,7 +154,7 @@ fn build(variant: &Variant, ty: &Type) -> TokenStream {
             core::result::Result::Ok(Self::#ident { #(#fields: value.#fields),* })
         },
         Kind::Newtype(_) => quote! {
-            core::result::Result::Ok(Self::#ident(#args::finish(state, __getargs_env)?))
+            #args::finish(state, __getargs_env).map(Self::#ident)
         },
     }
 }
@@ -215,91 +215,103 @@ pub(crate) fn expand(input: &DeriveInput, variants: &[Variant]) -> TokenStream {
     for args in &args {
         env = quote! { <#env as getargs_derive::__private::EnvFlag>::Or<#args::Env> };
     }
-    let states: Vec<_> = (0..variants.len())
-        .map(|index| format_ident!("__state_{}", index))
-        .collect();
-    let arms = variants.iter().enumerate().map(|(index, variant)| {
+    let branches = variants.iter().enumerate().map(|(index, variant)| {
         let primary = &variant.name;
         let aliases = variant.aliases.iter().map(|alias| &alias.name);
-        let ty = &types[index];
-        let values = (0..variants.len()).map(|position| {
-            if position == index {
-                quote! { core::option::Option::Some(__state) }
-            } else {
-                quote! { core::option::Option::None }
-            }
-        });
         quote! {
-            #primary #(| #aliases)* => {
-                let __context = __context.command(__context.node + const {
+            getargs_derive::__private::Branch {
+                names: &[#primary #(, #aliases)*],
+                // A constant, so that the binary does not keep `COMMANDS`.
+                node: const {
                     getargs_derive::__private::node(
                         <Self as getargs_derive::__private::Subcommand<'static>>::COMMANDS,
                         0,
                         #index,
                     )
-                });
-                let __state = getargs_derive::__private::command::<#ty, __A, __I>(
-                    __options,
-                    __context,
-                    __globals,
-                )?;
-                core::result::Result::Ok(core::option::Option::Some((#(#values,)*)))
+                },
             }
         }
     });
-    let finishes = variants
+
+    let state = format_ident!("__{}State", name);
+    let state_variants: Vec<_> = (0..variants.len())
+        .map(|index| format_ident!("V{}", index))
+        .collect();
+    let state_types: Vec<_> = (0..variants.len())
+        .map(|index| format_ident!("__S{}", index))
+        .collect();
+    // The last arm also takes every other index, so that no arm panics.
+    let patterns = (0..variants.len()).map(|index| {
+        if index + 1 == variants.len() {
+            quote! { _ }
+        } else {
+            quote! { #index }
+        }
+    });
+    let parse = if variants.is_empty() {
+        quote! { core::unreachable!("an enum without variants has no subcommand") }
+    } else {
+        quote! {
+            match __index {
+                #(#patterns => {
+                    let __command = __slot.insert(#state::#state_variants(
+                        <#types as getargs_derive::__private::Args<#lifetime>>::init(),
+                    ));
+                    #[allow(irrefutable_let_patterns)]
+                    let #state::#state_variants(__state) = __command else {
+                        core::unreachable!("the state was just written")
+                    };
+                    <#types as getargs_derive::__private::Args<#lifetime>>::parse(
+                        __state, __cursor, __source, __globals,
+                    )
+                })*
+            }
+        }
+    };
+    let builds = variants
         .iter()
         .zip(&types)
-        .zip(&states)
-        .map(|((variant, ty), state_ident)| {
-            let build = build(variant, ty);
-            quote! {
-                if let core::option::Option::Some(state) = #state_ident {
-                    #build
-                } else
-            }
-        });
+        .map(|(variant, ty)| build(variant, ty));
 
     quote! {
         #(#items)*
 
-        #[automatically_derived]
-        impl #impl_generics getargs_derive::__private::Subcommand<#lifetime> for #name #ty_generics #where_clause {
-            type State = (#(core::option::Option<#args::State>,)*);
-            type Env = #env;
-
-            const COMMANDS: &'static [getargs_derive::__private::CommandEntry] = &[#(#entries),*];
-            const NAMES: &'static [&'static str] = &[#(#names),*];
-            const VISIBLE: &'static [&'static str] = &[#(#visible),*];
-            const INFOS: &'static [getargs_derive::CommandInfo] = &[#(#infos),*];
-
-            fn try_command<
-                __A: getargs_derive::__private::Input<#lifetime>,
-                __I: Iterator<Item = __A>,
-            >(
-                __name: &#lifetime str,
-                __options: &mut getargs::Options<__A, __I>,
-                __context: getargs_derive::__private::Context<#lifetime, '_>,
-                __globals: &mut getargs_derive::__private::Globals<'_, #lifetime, __A, __I>,
-            ) -> core::result::Result<
-                core::option::Option<Self::State>,
-                getargs_derive::Error<#lifetime>,
-            > {
-                match __name {
-                    #(#arms)*
-                    _ => core::result::Result::Ok(core::option::Option::None),
-                }
+        const _: () = {
+            #[allow(non_camel_case_types, clippy::large_enum_variant)]
+            pub enum #state<#(#state_types),*> {
+                #(#state_variants(#state_types),)*
             }
 
-            fn finish<__E: FnMut(&str) -> core::option::Option<&#lifetime str>>(
-                __state: Self::State,
-                __getargs_env: &mut __E,
-            ) -> core::result::Result<Self, getargs_derive::Error<#lifetime>> {
-                let (#(#states,)*) = __state;
-                #(#finishes)* {
-                    core::unreachable!("a subcommand state is set when it is parsed")
+            #[automatically_derived]
+            impl #impl_generics getargs_derive::__private::Subcommand<#lifetime> for #name #ty_generics #where_clause {
+                type State = #state<#(#args::State),*>;
+                type Env = #env;
+
+                const COMMANDS: &'static [getargs_derive::__private::CommandEntry] = &[#(#entries),*];
+                const NAMES: &'static [&'static str] = &[#(#names),*];
+                const VISIBLE: &'static [&'static str] = &[#(#visible),*];
+                const INFOS: &'static [getargs_derive::CommandInfo] = &[#(#infos),*];
+                const BRANCHES: &'static [getargs_derive::__private::Branch] = &[#(#branches),*];
+
+                fn parse<__A: getargs_derive::__private::Input<#lifetime>>(
+                    __slot: &mut core::option::Option<Self::State>,
+                    __index: usize,
+                    __cursor: &mut getargs_derive::__private::Cursor<#lifetime, '_>,
+                    __source: &mut dyn getargs_derive::__private::Source<#lifetime, __A>,
+                    __globals: &mut dyn getargs_derive::__private::Globals<#lifetime, __A>,
+                ) -> core::result::Result<(), getargs_derive::Error<#lifetime>> {
+                    #parse
+                }
+
+                fn finish<__E: FnMut(&str) -> core::option::Option<&#lifetime str>>(
+                    __state: Self::State,
+                    __getargs_env: &mut __E,
+                ) -> core::result::Result<Self, getargs_derive::Error<#lifetime>> {
+                    match __state {
+                        #(#state::#state_variants(state) => { #builds })*
+                    }
                 }
             }
-        }
+        };
     }
 }
