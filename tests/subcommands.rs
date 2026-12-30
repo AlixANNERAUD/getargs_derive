@@ -178,6 +178,27 @@ fn global_options_reach_the_parent() {
     assert_eq!(cli.config, Some("b.toml"));
 }
 
+#[derive(Debug, GetArgs)]
+struct Tagged<'a> {
+    #[arg(short, long, global = true)]
+    tag: Values<&'a str, 4>,
+    #[command(subcommand)]
+    command: TaggedCommands,
+}
+
+#[derive(Debug, Subcommand)]
+enum TaggedCommands {
+    Run,
+}
+
+#[test]
+fn global_options_with_several_values_reach_the_parent() {
+    let cli = Tagged::from_args(["run", "--tag", "a", "-tb"].into_iter()).unwrap();
+    assert_eq!(cli.tag, ["a", "b"]);
+    let cli = Tagged::from_args(["--tag", "a", "run", "--tag=b"].into_iter()).unwrap();
+    assert_eq!(cli.tag, ["a", "b"]);
+}
+
 #[test]
 fn parent_options_are_not_global_by_default() {
     assert_eq!(
