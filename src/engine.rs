@@ -263,7 +263,8 @@ impl<'a, A: Input<'a>> Globals<'a, A> for Parent<'_, 'a, A> {
         argument: Arg<'a, A>,
         source: &mut dyn Source<'a, A>,
     ) -> Result<bool, Error<'a>> {
-        // A global option given again replaces the earlier value, so it is not counted.
+        // A global option given again is not an error, so it is not counted. A single value is
+        // replaced, a collection grows.
         match find(self.syntax, argument) {
             Some((index, option)) if option.is(GLOBAL) => {
                 take(self.syntax, option, index, self.values, source)?;

@@ -57,8 +57,7 @@ pub(super) fn argument(field: &FieldModel) -> TokenStream {
         (field.parsing.allow_hyphen_values, "HYPHEN"),
         (field.parsing.allow_negative_numbers, "NEGATIVE"),
         (field.parsing.last, "LAST"),
-        // A subcommand does not accept a global option with several values.
-        (field.parsing.global && field.collection.is_none(), "GLOBAL"),
+        (field.parsing.global, "GLOBAL"),
     ]
     .into_iter()
     .filter(|(set, _)| *set)
