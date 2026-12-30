@@ -145,7 +145,7 @@ fn own_checks(model: &Model, flatten: &FlattenModel) -> Vec<TokenStream> {
     for (short, owner) in shorts {
         checks.push(check(
             flatten,
-            quote! { !getargs_derive::__private::contains_short(#args::SHORTS, #short) },
+            quote! { !getargs_derive::__private::uses_short(#args::SYNTAX.arguments, #short) },
             format!(
                 "short option `-{short}` of flattened field `{target}` is already used by {owner}"
             ),
@@ -154,7 +154,7 @@ fn own_checks(model: &Model, flatten: &FlattenModel) -> Vec<TokenStream> {
     for (long, owner) in longs {
         checks.push(check(
             flatten,
-            quote! { !getargs_derive::__private::contains_long(#args::LONGS, #long) },
+            quote! { !getargs_derive::__private::uses_long(#args::SYNTAX.arguments, #long) },
             format!(
                 "long option `--{long}` of flattened field `{target}` is already used by {owner}"
             ),
@@ -170,14 +170,14 @@ fn pair_checks(first: &FlattenModel, second: &FlattenModel) -> Vec<TokenStream> 
     vec![
         check(
             second,
-            quote! { !getargs_derive::__private::shares_short(#first_args::SHORTS, #second_args::SHORTS) },
+            quote! { !getargs_derive::__private::shares_short(#first_args::SYNTAX.arguments, #second_args::SYNTAX.arguments) },
             format!(
                 "flattened fields `{first_name}` and `{second_name}` use the same short option"
             ),
         ),
         check(
             second,
-            quote! { !getargs_derive::__private::shares_long(#first_args::LONGS, #second_args::LONGS) },
+            quote! { !getargs_derive::__private::shares_long(#first_args::SYNTAX.arguments, #second_args::SYNTAX.arguments) },
             format!("flattened fields `{first_name}` and `{second_name}` use the same long option"),
         ),
     ]
@@ -230,7 +230,12 @@ fn last_checks(model: &Model) -> Vec<TokenStream> {
             Slot::Arg(field) if field.parsing.last => (field.ident.span(), None),
             Slot::Flatten(flatten) => {
                 let args = static_args(&flatten.ty);
-                (flatten.span, Some(quote! { #args::LAST }))
+                (
+                    flatten.span,
+                    Some(
+                        quote! { getargs_derive::__private::any(#args::SYNTAX.arguments, getargs_derive::__private::LAST) },
+                    ),
+                )
             }
             Slot::Arg(_) => continue,
         };

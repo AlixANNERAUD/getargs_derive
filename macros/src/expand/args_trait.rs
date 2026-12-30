@@ -1,4 +1,4 @@
-use super::field::{FieldTokens, args_trait, subcommand_trait};
+use super::field::{FieldTokens, args_trait, argument, subcommand_trait};
 use super::flatten::{Merged, static_args, static_commands};
 use super::relations::relation_checks;
 use crate::help::{Mode, command_name, entry_description, entry_label, usage_label};
@@ -56,34 +56,6 @@ fn constants(model: &Model) -> TokenStream {
         constant: "ENTRIES",
     }
     .tokens(model, |field| Some(vec![help_entry(field)]));
-    let shorts = Merged {
-        element: quote! { char },
-        fill: quote! { '\0' },
-        constant: "SHORTS",
-    }
-    .tokens(model, |field| {
-        let shorts: Vec<TokenStream> = field
-            .short
-            .into_iter()
-            .chain(field.short_aliases.iter().map(|alias| alias.name))
-            .map(|short| quote! { #short })
-            .collect();
-        Some(shorts)
-    });
-    let longs = Merged {
-        element: quote! { &'static str },
-        fill: quote! { "" },
-        constant: "LONGS",
-    }
-    .tokens(model, |field| {
-        let longs: Vec<TokenStream> = field
-            .long
-            .iter()
-            .chain(field.long_aliases.iter().map(|alias| &alias.name))
-            .map(|long| quote! { #long })
-            .collect();
-        Some(longs)
-    });
     let positionals = Merged {
         element: quote! { bool },
         fill: quote! { false },
@@ -93,11 +65,6 @@ fn constants(model: &Model) -> TokenStream {
         let optional = field.is_optional();
         matches!(field.kind, FieldKind::Positional).then(|| vec![quote! { #optional }])
     });
-    let last = any_flattened(
-        model,
-        model.fields.iter().any(|field| field.parsing.last),
-        "LAST",
-    );
     let mut env = if model.fields.iter().any(|field| field.env.is_some()) {
         quote! { getargs_derive::__private::UsesEnv }
     } else {
@@ -123,13 +90,64 @@ fn constants(model: &Model) -> TokenStream {
 
     quote! {
         const ENTRIES: &'static [getargs_derive::__private::HelpEntry] = #entries;
-        const SHORTS: &'static [char] = #shorts;
-        const LONGS: &'static [&'static str] = #longs;
         const POSITIONALS: &'static [bool] = #positionals;
-        const LAST: bool = #last;
         type Env = #env;
         const HAS_LONG_HELP: bool = #has_long_help;
         #command
+    }
+}
+
+/// The table that the parser reads.
+fn syntax(model: &Model) -> TokenStream {
+    let arguments = if model.flattened.is_empty() {
+        let items = model.fields.iter().map(argument);
+        quote! { &[#(#items),*] }
+    } else {
+        let inherited = if model.container.allow_negative_numbers {
+            quote! { getargs_derive::__private::NEGATIVE }
+        } else {
+            quote! { 0 }
+        };
+        let parts = model.slots().into_iter().map(|slot| match slot {
+            Slot::Arg(field) => {
+                let item = argument(field);
+                quote! { (false, &[#item]) }
+            }
+            Slot::Flatten(flatten) => {
+                let args = static_args(&flatten.ty);
+                quote! { (true, #args::SYNTAX.arguments) }
+            }
+        });
+        let lengths = model.flattened.iter().map(|(_, flatten)| {
+            let args = static_args(&flatten.ty);
+            quote! { #args::SYNTAX.arguments.len() }
+        });
+        let own = model.fields.len();
+        quote! {
+            {
+                const LENGTH: usize = #own #(+ #lengths)*;
+                const MERGED: [getargs_derive::__private::Argument; LENGTH] =
+                    getargs_derive::__private::flatten(&[#(#parts),*], #inherited);
+                &MERGED
+            }
+        }
+    };
+    let (branches, suggestions) = match &model.subcommand {
+        Some(subcommand) => {
+            let commands = static_commands(&subcommand.ty);
+            (quote! { #commands::BRANCHES }, quote! { #commands::NAMES })
+        }
+        None => (quote! { &[] }, quote! { &[] }),
+    };
+    let help_flag = !model.container.disable_help_flag;
+    quote! {
+        const SYNTAX: &'static getargs_derive::__private::Syntax =
+            &getargs_derive::__private::Syntax::new(
+                #arguments,
+                #branches,
+                #suggestions,
+                #help_flag,
+            );
     }
 }
 
@@ -168,8 +186,7 @@ fn command_help(model: &Model) -> TokenStream {
             version: #version,
             entries: Self::ENTRIES,
             has_long_help: Self::HAS_LONG_HELP,
-            shorts: Self::SHORTS,
-            longs: Self::LONGS,
+            arguments: Self::SYNTAX.arguments,
             commands: #commands,
             subcommand_required: #required,
             infos: #infos,
@@ -200,7 +217,7 @@ pub(super) fn args_impl(input: &DeriveInput, model: &Model) -> TokenStream {
 
     let mut tokens = FieldTokens::default();
     for slot in model.slots() {
-        tokens.push(&slot, model.container.allow_negative_numbers);
+        tokens.push(&slot);
     }
     if let Some(subcommand) = &model.subcommand {
         tokens.push_subcommand(subcommand);
@@ -212,84 +229,65 @@ pub(super) fn args_impl(input: &DeriveInput, model: &Model) -> TokenStream {
         state_types,
         initializers,
         value_idents,
-        prologue,
-        option_match_arms,
-        steps,
-        filled,
+        stores,
+        forwards,
+        flattened_lengths,
         finalizers,
         field_builds,
-        global_arms,
-        global_steps,
         subcommand: subcommand_index,
     } = tokens;
 
-    let option_match = if option_match_arms.is_empty() {
+    let index = if forwards.is_empty() {
         quote! {}
     } else {
+        quote! { let mut __index = __index; }
+    };
+    let own = if stores.is_empty() {
+        quote! {}
+    } else {
+        let ordinals = 0..stores.len();
         quote! {
-            match __argument {
-                #(#option_match_arms)*
+            match __index {
+                #(#ordinals => { #stores })*
                 _ => {}
             }
         }
     };
-    let global_match = if global_arms.is_empty() {
-        quote! {}
-    } else {
-        quote! {
-            match __argument {
-                #(#global_arms)*
-                _ => {}
-            }
-        }
+    let length = model.fields.len();
+    let length = quote! { #length #(+ #flattened_lengths)* };
+    let run = quote! {
+        getargs_derive::__private::run(
+            <Self as getargs_derive::__private::Args<#lifetime>>::SYNTAX,
+            &mut [0; #length],
+            &mut getargs_derive::__private::Fields::<Self>(__state),
+            __cursor,
+            __source,
+            __globals,
+        )?
     };
-    let (subcommand_step, subcommand_fallback) = match (&model.subcommand, subcommand_index) {
+    let parse = match (&model.subcommand, subcommand_index) {
         (Some(subcommand), Some(index)) => {
             let commands = subcommand_trait(&subcommand.ty);
-            (
-                quote! {
-                    if let getargs_derive::__private::Arg::Positional(__value) = __argument {
-                        if let (false, core::result::Result::Ok(__name)) = (
-                            __options.opts_ended(),
-                            getargs_derive::__private::Input::text(__value),
-                        ) {
-                            let __found = {
-                                let mut __forward = |
-                                    __argument: getargs_derive::__private::Arg<#lifetime, __A>,
-                                    __options: &mut getargs::Options<__A, __I>,
-                                | -> core::result::Result<bool, getargs_derive::Error<#lifetime>> {
-                                    if <Self as getargs_derive::__private::Args<#lifetime>>::try_global(
-                                        &mut *__state,
-                                        __argument,
-                                        __options,
-                                        __context,
-                                    )? {
-                                        return core::result::Result::Ok(true);
-                                    }
-                                    __globals(__argument, __options)
-                                };
-                                #commands::try_command(__name, __options, __context, &mut __forward)?
-                            };
-                            if let core::option::Option::Some(__found) = __found {
-                                __state.#index = core::option::Option::Some(__found);
-                                return core::result::Result::Ok(true);
-                            }
-                        }
-                    }
-                },
-                quote! {
-                    if let getargs_derive::__private::Arg::Positional(__value) = __argument {
-                        if !__options.opts_ended() {
-                            return Err(getargs_derive::__private::unknown_subcommand(
-                                __value,
-                                &[#commands::NAMES],
-                            ));
-                        }
-                    }
-                },
-            )
+            quote! {
+                if let core::option::Option::Some(__found) = #run {
+                    // The subcommand is stored after the parse, which borrows the other fields.
+                    let mut __command = core::option::Option::None;
+                    #commands::parse(
+                        &mut __command,
+                        __found,
+                        __cursor,
+                        __source,
+                        &mut getargs_derive::__private::Parent {
+                            syntax: <Self as getargs_derive::__private::Args<#lifetime>>::SYNTAX,
+                            values: &mut getargs_derive::__private::Fields::<Self>(__state),
+                            globals: __globals,
+                        },
+                    )?;
+                    __state.#index = __command;
+                }
+            }
         }
-        _ => (quote! {}, quote! {}),
+        _ => quote! { #run; },
     };
     let (init, destructure) = if value_idents.is_empty() {
         (quote! {}, quote! { let _ = __state; })
@@ -299,25 +297,10 @@ pub(super) fn args_impl(input: &DeriveInput, model: &Model) -> TokenStream {
             quote! { let (#(#value_idents,)*) = __state; },
         )
     };
-    let filled = if filled.is_empty() {
-        quote! { let _ = __state; true }
-    } else {
-        quote! { #(#filled)&&* }
-    };
     let relation_checks = relation_checks(&model.container, &model.fields);
     let constants = constants(model);
+    let syntax = syntax(model);
     let command_constants = super::command::constants(input, model);
-    let uses_last = model.slots().iter().any(
-        |slot| !matches!(slot, Slot::Arg(field) if !matches!(field.kind, FieldKind::Positional)),
-    );
-    let last = if uses_last {
-        quote! {
-            let __last = __context.last
-                || <Self as getargs_derive::__private::Args<#lifetime>>::LAST;
-        }
-    } else {
-        quote! {}
-    };
 
     quote! {
         #[automatically_derived]
@@ -328,45 +311,31 @@ pub(super) fn args_impl(input: &DeriveInput, model: &Model) -> TokenStream {
 
             #command_constants
 
+            #syntax
+
             fn init() -> Self::State {
                 #init
             }
 
-            fn filled(__state: &Self::State) -> bool {
-                #filled
+            fn store<__A: getargs_derive::__private::Input<#lifetime>>(
+                __state: &mut Self::State,
+                __index: usize,
+                __value: __A,
+            ) -> core::result::Result<usize, getargs_derive::Error<#lifetime>> {
+                #index
+                #(#forwards)*
+                #own
+                core::result::Result::Ok(1)
             }
 
-            fn try_arg<
-                __A: getargs_derive::__private::Input<#lifetime>,
-                __I: Iterator<Item = __A>,
-            >(
+            fn parse<__A: getargs_derive::__private::Input<#lifetime>>(
                 __state: &mut Self::State,
-                __argument: getargs_derive::__private::Arg<#lifetime, __A>,
-                __options: &mut getargs::Options<__A, __I>,
-                __context: getargs_derive::__private::Context<#lifetime, '_>,
-                __globals: &mut getargs_derive::__private::Globals<'_, #lifetime, __A, __I>,
-            ) -> core::result::Result<bool, getargs_derive::Error<#lifetime>> {
-                #last
-                #(#prologue)*
-                #option_match
-                #subcommand_step
-                #(#steps)*
-                #subcommand_fallback
-                core::result::Result::Ok(false)
-            }
-
-            fn try_global<
-                __A: getargs_derive::__private::Input<#lifetime>,
-                __I: Iterator<Item = __A>,
-            >(
-                __state: &mut Self::State,
-                __argument: getargs_derive::__private::Arg<#lifetime, __A>,
-                __options: &mut getargs::Options<__A, __I>,
-                __context: getargs_derive::__private::Context<#lifetime, '_>,
-            ) -> core::result::Result<bool, getargs_derive::Error<#lifetime>> {
-                #global_match
-                #(#global_steps)*
-                core::result::Result::Ok(false)
+                __cursor: &mut getargs_derive::__private::Cursor<#lifetime, '_>,
+                __source: &mut dyn getargs_derive::__private::Source<#lifetime, __A>,
+                __globals: &mut dyn getargs_derive::__private::Globals<#lifetime, __A>,
+            ) -> core::result::Result<(), getargs_derive::Error<#lifetime>> {
+                #parse
+                core::result::Result::Ok(())
             }
 
             fn finish<__E: FnMut(&str) -> core::option::Option<&#lifetime str>>(

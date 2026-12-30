@@ -137,18 +137,3 @@ pub(super) fn help_items(input: &DeriveInput, model: &Model) -> TokenStream {
         #usage
     }
 }
-
-pub(super) fn help_handler(container: &ContainerModel) -> TokenStream {
-    if container.disable_help_flag {
-        quote! {}
-    } else {
-        quote! {
-            getargs_derive::__private::Arg::Short('h') => {
-                return Err(getargs_derive::Error::Help(Self::HELP));
-            }
-            getargs_derive::__private::Arg::Long("help") => {
-                return Err(getargs_derive::Error::Help(Self::LONG_HELP));
-            }
-        }
-    }
-}

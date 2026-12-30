@@ -30,6 +30,9 @@ impl fmt::Display for Lossy<'_> {
 
 /// An argument type accepted by the generated parsers: `&str` or `&[u8]`.
 pub trait Input<'a>: getargs::Argument + 'a {
+    /// Text as an argument.
+    fn from_text(text: &'a str) -> Self;
+
     /// The raw bytes of the argument.
     fn bytes(self) -> &'a [u8];
 
@@ -43,7 +46,11 @@ pub trait Input<'a>: getargs::Argument + 'a {
     fn split_once(self, delimiter: char) -> Option<(Self, Self)>;
 }
 
-impl<'a, 'b: 'a> Input<'a> for &'b str {
+impl<'a> Input<'a> for &'a str {
+    fn from_text(text: &'a str) -> Self {
+        text
+    }
+
     fn bytes(self) -> &'a [u8] {
         self.as_bytes()
     }
@@ -61,7 +68,11 @@ impl<'a, 'b: 'a> Input<'a> for &'b str {
     }
 }
 
-impl<'a, 'b: 'a> Input<'a> for &'b [u8] {
+impl<'a> Input<'a> for &'a [u8] {
+    fn from_text(text: &'a str) -> Self {
+        text.as_bytes()
+    }
+
     fn bytes(self) -> &'a [u8] {
         self
     }

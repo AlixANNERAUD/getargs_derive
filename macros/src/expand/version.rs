@@ -29,12 +29,8 @@ pub(super) fn version_tokens(container: &ContainerModel) -> (TokenStream, TokenS
                 /// It is the command name followed by a space and [`VERSION`](Self::VERSION).
                 pub const VERSION_TEXT: &'static str = #display;
             },
-            quote! {
-                getargs_derive::__private::Arg::Short('V') | getargs_derive::__private::Arg::Long("version") => {
-                    return Err(getargs_derive::Error::Version(Self::VERSION_TEXT));
-                }
-            },
+            quote! { core::option::Option::Some(Self::VERSION_TEXT) },
         ),
-        None => (quote! {}, quote! {}),
+        None => (quote! {}, quote! { core::option::Option::None }),
     }
 }

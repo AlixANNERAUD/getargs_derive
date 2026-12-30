@@ -1,5 +1,5 @@
 use super::env::env_lookup;
-use super::parsing;
+use super::flatten::static_args;
 use super::validation::convert;
 use crate::model::{
     DefaultValue, FieldKind, FieldModel, FlagAction, FlattenModel, SkipModel, Slot, SubcommandModel,
@@ -13,14 +13,14 @@ pub(super) struct FieldTokens {
     pub(super) state_types: Vec<TokenStream>,
     pub(super) initializers: Vec<TokenStream>,
     pub(super) value_idents: Vec<Ident>,
-    pub(super) prologue: Vec<TokenStream>,
-    pub(super) option_match_arms: Vec<TokenStream>,
-    pub(super) steps: Vec<TokenStream>,
-    pub(super) filled: Vec<TokenStream>,
+    /// The code of `Args::store` that writes each argument of the struct itself, in field order.
+    pub(super) stores: Vec<TokenStream>,
+    /// The code of `Args::store` that forwards an index to a flattened struct.
+    pub(super) forwards: Vec<TokenStream>,
+    /// The number of arguments of each flattened struct.
+    pub(super) flattened_lengths: Vec<TokenStream>,
     pub(super) finalizers: Vec<TokenStream>,
     pub(super) field_builds: Vec<TokenStream>,
-    pub(super) global_arms: Vec<TokenStream>,
-    pub(super) global_steps: Vec<TokenStream>,
     pub(super) subcommand: Option<Index>,
 }
 
@@ -28,7 +28,14 @@ pub(super) fn subcommand_trait(ty: &Type) -> TokenStream {
     quote! { <#ty as getargs_derive::__private::Subcommand<'__getargs>> }
 }
 
-pub(super) fn option_pattern(field: &FieldModel) -> TokenStream {
+/// The entry of the field in the table that the parser reads.
+pub(super) fn argument(field: &FieldModel) -> TokenStream {
+    let positional = matches!(field.kind, FieldKind::Positional);
+    let name = if positional {
+        String::new()
+    } else {
+        field.error_name()
+    };
     let shorts = field
         .short
         .into_iter()
@@ -37,11 +44,41 @@ pub(super) fn option_pattern(field: &FieldModel) -> TokenStream {
         .long
         .iter()
         .chain(field.long_aliases.iter().map(|alias| &alias.name));
-    let patterns: Vec<TokenStream> = shorts
-        .map(|short| quote! { getargs_derive::__private::Arg::Short(#short) })
-        .chain(longs.map(|long| quote! { getargs_derive::__private::Arg::Long(#long) }))
-        .collect();
-    quote! { #(#patterns)|* }
+    let min = match &field.collection {
+        Some(collection) if positional => u8::try_from(collection.min).unwrap_or(u8::MAX),
+        None if positional => 1,
+        _ => 0,
+    };
+    let count = matches!(field.kind, FieldKind::Flag(FlagAction::Count));
+    let flags: Vec<Ident> = [
+        (positional, "POSITIONAL"),
+        (matches!(field.kind, FieldKind::Option), "VALUE"),
+        (count || field.collection.is_some(), "MULTIPLE"),
+        (field.parsing.allow_hyphen_values, "HYPHEN"),
+        (field.parsing.allow_negative_numbers, "NEGATIVE"),
+        (field.parsing.last, "LAST"),
+        // A subcommand does not accept a global option with several values.
+        (field.parsing.global && field.collection.is_none(), "GLOBAL"),
+    ]
+    .into_iter()
+    .filter(|(set, _)| *set)
+    .map(|(_, flag)| Ident::new(flag, proc_macro2::Span::call_site()))
+    .collect();
+    let flags = if flags.is_empty() {
+        quote! { 0 }
+    } else {
+        quote! { #(getargs_derive::__private::#flags)|* }
+    };
+    quote! {
+        getargs_derive::__private::Argument {
+            name: #name,
+            shorts: &[#(#shorts),*],
+            longs: &[#(#longs),*],
+            min: #min,
+            group: 0,
+            flags: #flags,
+        }
+    }
 }
 
 fn fallback(field: &FieldModel) -> TokenStream {
@@ -64,95 +101,51 @@ pub(super) fn args_trait(ty: &Type) -> TokenStream {
     quote! { <#ty as getargs_derive::__private::Args<'__getargs>> }
 }
 
-pub(super) fn all(conditions: &[TokenStream]) -> TokenStream {
-    if conditions.is_empty() {
-        quote! { true }
-    } else {
-        quote! { #(#conditions)&&* }
-    }
-}
-
 impl FieldTokens {
-    pub(super) fn push(&mut self, slot: &Slot, negative_numbers: bool) {
+    pub(super) fn push(&mut self, slot: &Slot) {
         match slot {
             Slot::Arg(field) => self.push_arg(field),
-            Slot::Flatten(flatten) => self.push_flatten(flatten, negative_numbers),
+            Slot::Flatten(flatten) => self.push_flatten(flatten),
         }
     }
 
-    fn push_flatten(&mut self, flatten: &FlattenModel, negative_numbers: bool) {
+    fn push_flatten(&mut self, flatten: &FlattenModel) {
         let index = Index::from(self.state_types.len());
         let field_ident = &flatten.ident;
         let value_ident = format_ident!("__value_{}", flatten.name);
         let args = args_trait(&flatten.ty);
-        let earlier = all(&self.filled);
+        let fixed = static_args(&flatten.ty);
+        let length = quote! { #fixed::SYNTAX.arguments.len() };
 
         self.state_types.push(quote! { #args::State });
         self.initializers.push(quote! { #args::init() });
-        self.steps.push(quote! {
-            if #args::try_arg(
-                &mut __state.#index,
-                __argument,
-                __options,
-                __context.child(__last, #negative_numbers, !(#earlier)),
-                __globals,
-            )? {
-                return core::result::Result::Ok(true);
+        // The arguments of the flattened struct come after `start` arguments of this struct.
+        // The lengths of the earlier flattened structs are already subtracted from the index.
+        let start = self.stores.len();
+        let offset = if start == 0 {
+            quote! { __index }
+        } else {
+            quote! { __index - #start }
+        };
+        let forward = quote! {
+            let __length = #length;
+            if #offset < __length {
+                return #args::store(&mut __state.#index, #offset, __value);
             }
+            __index -= __length;
+        };
+        self.forwards.push(if start == 0 {
+            quote! { { #forward } }
+        } else {
+            quote! { if __index >= #start { #forward } }
         });
-        self.global_steps.push(quote! {
-            if #args::try_global(
-                &mut __state.#index,
-                __argument,
-                __options,
-                __context.child(false, #negative_numbers, false),
-            )? {
-                return core::result::Result::Ok(true);
-            }
-        });
-        self.filled.push(quote! { #args::filled(&__state.#index) });
+        self.flattened_lengths.push(length);
         self.finalizers.push(quote! {
             let #value_ident = #args::finish(#value_ident, __getargs_env)?;
         });
         self.field_builds
             .push(quote! { #field_ident: #value_ident });
         self.value_idents.push(value_ident);
-    }
-
-    fn push_option_arm(&mut self, field: &FieldModel, arm: TokenStream) {
-        if field.parsing.global {
-            self.global_arms.push(arm.clone());
-        }
-        self.option_match_arms.push(arm);
-    }
-
-    /// Adds the arm of an argument holding a single value, which runs `store` and refuses a
-    /// second occurrence.
-    ///
-    /// The arm used after a subcommand does not refuse it: the slot cannot tell an occurrence
-    /// before the subcommand, which the later one replaces as in Clap, from one after it.
-    fn push_single_arm(&mut self, field: &FieldModel, slot: &TokenStream, store: &TokenStream) {
-        let pattern = option_pattern(field);
-        let error_name = field.error_name();
-        if field.parsing.global {
-            self.global_arms.push(quote! {
-                #pattern => {
-                    #store
-                    return core::result::Result::Ok(true);
-                }
-            });
-        }
-        self.option_match_arms.push(quote! {
-            #pattern => {
-                if #slot.is_some() {
-                    return core::result::Result::Err(
-                        getargs_derive::Error::RepeatedArgument(#error_name),
-                    );
-                }
-                #store
-                return core::result::Result::Ok(true);
-            }
-        });
     }
 
     pub(super) fn push_skip(&mut self, skip: &SkipModel) {
@@ -216,56 +209,25 @@ impl FieldTokens {
         self.initializers
             .push(quote! { core::option::Option::None });
 
-        match field.kind {
-            FieldKind::Flag(FlagAction::Count) => {
-                let pattern = option_pattern(field);
-                self.push_option_arm(
-                    field,
-                    quote! {
-                        #pattern => {
-                            #slot = core::option::Option::Some(match #slot {
-                                core::option::Option::Some(count) => count.saturating_add(1),
-                                core::option::Option::None => 1,
-                            });
-                            return core::result::Result::Ok(true);
-                        }
-                    },
-                );
-            }
+        self.stores.push(match field.kind {
+            FieldKind::Flag(FlagAction::Count) => quote! {
+                #slot = core::option::Option::Some(match #slot {
+                    core::option::Option::Some(count) => count.saturating_add(1),
+                    core::option::Option::None => 1,
+                });
+            },
             FieldKind::Flag(action) => {
                 let update = matches!(action, FlagAction::SetTrue);
-                self.push_single_arm(
-                    field,
-                    &slot,
-                    &quote! { #slot = core::option::Option::Some(#update); },
-                );
+                quote! { #slot = core::option::Option::Some(#update); }
             }
-            FieldKind::Option => {
-                let error_name = field.error_name();
-                let parsed = convert(field, quote! { value }, &error_name);
-                let value = parsing::option_value(
-                    field,
-                    quote! { getargs_derive::Error::MissingOptionValue(#error_name) },
-                );
-                self.push_single_arm(
-                    field,
-                    &slot,
-                    &quote! {
-                        let value = #value;
-                        #slot = core::option::Option::Some(#parsed);
-                    },
-                );
-            }
-            FieldKind::Positional => {
+            FieldKind::Option | FieldKind::Positional => {
                 let parsed = convert(field, quote! { value }, &field.error_name());
-                let earlier = all(&self.filled);
-                self.prologue.push(parsing::negative_positional(
-                    field, &slot, &earlier, &parsed,
-                ));
-                self.steps.push(parsing::positional(field, &slot, &parsed));
-                self.filled.push(quote! { #slot.is_some() });
+                quote! {
+                    let value = __value;
+                    #slot = core::option::Option::Some(#parsed);
+                }
             }
-        }
+        });
 
         self.finalizers.extend(env_lookup(field));
 

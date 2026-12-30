@@ -6,12 +6,11 @@ mod env;
 mod field;
 mod flatten;
 mod help;
-mod parsing;
 mod relations;
 mod validation;
 mod version;
 
-use crate::model::{ContainerModel, Model};
+use crate::model::Model;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{DeriveInput, GenericParam};
@@ -25,17 +24,6 @@ pub(crate) fn variant_args(input: &DeriveInput, model: &Model) -> TokenStream {
         #args_impl
         #checks
     }
-}
-
-fn reserved_longs(container: &ContainerModel) -> Vec<&'static str> {
-    let mut long_names = Vec::new();
-    if !container.disable_help_flag {
-        long_names.push("help");
-    }
-    if container.version.is_some() {
-        long_names.push("version");
-    }
-    long_names
 }
 
 pub(crate) fn expand(input: &DeriveInput, model: &Model) -> TokenStream {
@@ -53,50 +41,28 @@ pub(crate) fn expand(input: &DeriveInput, model: &Model) -> TokenStream {
         .collect();
 
     let args = field::args_trait(&syn::parse_quote! { Self });
-    let reserved_longs = reserved_longs(container);
     let help_items = help::help_items(input, model);
-    let help_handler = help::help_handler(container);
-    let (version_items, version_handler) = version::version_tokens(container);
-    let reserved_match = if help_handler.is_empty() && version_handler.is_empty() {
-        quote! {}
-    } else {
-        quote! {
-            match argument {
-                #help_handler
-                #version_handler
-                _ => {}
-            }
-        }
-    };
+    let (version_items, version) = version::version_tokens(container);
     let args_impl = args_trait::args_impl(input, model);
     let flatten_checks = flatten::checks(model);
     let command_impl = command::command_impl(input, model);
 
-    let context = if model.subcommand.is_some() {
-        quote! { getargs_derive::__private::Context::new(__raw).with_helps(Self::__HELPS) }
+    let helps = if model.subcommand.is_some() {
+        quote! { Self::__HELPS }
+    } else if container.disable_help_flag {
+        quote! { &[] }
     } else {
-        quote! { getargs_derive::__private::Context::new(__raw) }
+        quote! { &[Self::HELP, Self::LONG_HELP] }
     };
     let body = quote! {
-        let __context = #context;
+        let mut __cursor = getargs_derive::__private::Cursor::new(__raw, #helps, #version);
         let mut __state = #args::init();
-
-        while let Some(argument) = getargs_derive::__private::next_arg(options)? {
-            #reserved_match
-            if !#args::try_arg(
-                &mut __state,
-                argument,
-                options,
-                __context,
-                &mut getargs_derive::__private::no_globals,
-            )? {
-                return Err(getargs_derive::__private::unexpected(
-                    argument,
-                    &[#args::LONGS, &[#(#reserved_longs),*]],
-                ));
-            }
-        }
-
+        #args::parse(
+            &mut __state,
+            &mut __cursor,
+            options,
+            &mut getargs_derive::__private::NoGlobals,
+        )?;
         #args::finish(__state, &mut __getargs_env)
     };
 

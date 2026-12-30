@@ -94,29 +94,6 @@ error[E0277]: `Plain` does not derive `GetArgs`
 13 |     Run(Plain),
    |         ^^^^^ flattened fields and newtype subcommand variants must wrap a type deriving `GetArgs`
    |
-help: the trait `getargs_derive::__private::Args<'_>` is not implemented for `Plain`
-  --> tests/ui/subcommand_not_subcommand.rs:3:1
-   |
- 3 | struct Plain;
-   | ^^^^^^^^^^^^
-help: the trait `getargs_derive::__private::Args<'__getargs>` is implemented for `Cli`
-  --> tests/ui/subcommand_not_subcommand.rs:5:10
-   |
- 5 | #[derive(GetArgs)]
-   |          ^^^^^^^
-note: required by a bound in `getargs_derive::__private::command`
-  --> src/private.rs
-   |
-   | pub fn command<'a, T: Args<'a>, A: Input<'a>, I: Iterator<Item = A>>(
-   |                       ^^^^^^^^ required by this bound in `command`
-   = note: this error originates in the derive macro `GetArgs` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: `Plain` does not derive `GetArgs`
-  --> tests/ui/subcommand_not_subcommand.rs:13:9
-   |
-13 |     Run(Plain),
-   |         ^^^^^ flattened fields and newtype subcommand variants must wrap a type deriving `GetArgs`
-   |
 help: the trait `getargs_derive::__private::Args<'__getargs>` is not implemented for `Plain`
   --> tests/ui/subcommand_not_subcommand.rs:3:1
    |

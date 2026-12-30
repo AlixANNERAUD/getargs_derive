@@ -1,7 +1,7 @@
 use crate::__private::Input;
 use core::cell::Cell;
 
-fn is_number(text: &str) -> bool {
+pub(crate) fn is_number(text: &str) -> bool {
     let (mantissa, exponent) = match text.find(['e', 'E']) {
         Some(index) => (&text[..index], Some(&text[index + 1..])),
         None => (text, None),
@@ -27,26 +27,24 @@ fn is_number(text: &str) -> bool {
     }
 }
 
-fn is_negative_number(value: &[u8]) -> bool {
-    value
-        .strip_prefix(b"-")
-        .and_then(|rest| core::str::from_utf8(rest).ok())
-        .is_some_and(is_number)
-}
-
-#[doc(hidden)]
-pub fn accepts_value<'a>(value: impl Input<'a>, allow_negative_numbers: bool) -> bool {
+/// Whether `value` can be the value of an option that was given in its own argument. `number` is
+/// [`is_number`] when the option accepts negative numbers.
+pub(crate) fn accepts_value<'a>(value: impl Input<'a>, number: Option<fn(&str) -> bool>) -> bool {
     let value = value.bytes();
-    !value.starts_with(b"-")
-        || value == b"-"
-        || (allow_negative_numbers && is_negative_number(value))
+    let Some(rest) = value.strip_prefix(b"-") else {
+        return true;
+    };
+    rest.is_empty() || number.is_some_and(|number| core::str::from_utf8(rest).is_ok_and(number))
 }
 
-#[doc(hidden)]
-pub fn negative_number<'a>(raw: Option<&Cell<Option<&'a [u8]>>>, short: char) -> Option<&'a str> {
+pub(crate) fn negative_number<'a>(
+    raw: Option<&Cell<Option<&'a [u8]>>>,
+    short: char,
+    number: fn(&str) -> bool,
+) -> Option<&'a str> {
     let raw = core::str::from_utf8(raw?.get()?).ok()?;
     let rest = raw.strip_prefix('-')?;
-    (rest.starts_with(short) && is_number(rest)).then_some(raw)
+    (rest.starts_with(short) && number(rest)).then_some(raw)
 }
 
 #[doc(hidden)]
